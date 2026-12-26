@@ -4,7 +4,13 @@ import { WeatherService } from './weather.service';
 import { WeatherGateway } from './weather.gateway';
 
 @Module({
-  imports: [HttpModule],
+  imports: [
+    HttpModule.register({
+      timeout: Number(process.env.UPSTREAM_TIMEOUT_MS) || 5000,
+      maxRedirects: 2,
+    }),
+  ],
   providers: [WeatherService, WeatherGateway],
+  exports: [WeatherService],
 })
 export class WeatherModule {}

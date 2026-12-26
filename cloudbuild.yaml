@@ -7,7 +7,9 @@ steps:
   - name: 'gcr.io/cloud-builders/docker'
     args: ['push', 'us-central1-docker.pkg.dev/$PROJECT_ID/weather-backend/service-image:latest']
 
-  # Deploy container image to Cloud Run
+  # Deploy container image to Cloud Run with cost & abuse guardrails
+  # Note: For full edge DDoS/WAF protection, place Google Cloud Armor + Cloud CDN
+  # in front of this service and switch ingress to internal-and-cloud-load-balancing.
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
     entrypoint: gcloud
     args:
@@ -21,8 +23,16 @@ steps:
       - '--platform'
       - 'managed'
       - '--allow-unauthenticated'
+      - '--max-instances'
+      - '3'
+      - '--concurrency'
+      - '80'
+      - '--cpu'
+      - '1'
+      - '--memory'
+      - '256Mi'
       - '--timeout'
-      - '3600' # 1 hour timeout for WebSockets
+      - '300' # 5 min max request/WS duration (clients auto-reconnect)
 
 images:
   - 'us-central1-docker.pkg.dev/$PROJECT_ID/weather-backend/service-image:latest'
