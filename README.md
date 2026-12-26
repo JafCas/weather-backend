@@ -1,98 +1,71 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Weather Backend (`NestJS` + `ws` + Cloud Run)
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+Real-time weather backend serving current conditions and an 8-hour forecast for Benito Juarez, Mexico City via **both HTTP REST and WebSockets** backed by Open-Meteo.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## Architecture & Data Contract
 
-## Description
+Both `GET /weather` and WebSocket `weather_update` frames share the canonical `WeatherPayload` contract (`src/weather/weather.types.ts`):
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
-
-## Project setup
-
-```bash
-$ npm install
+```json
+{
+  "location": {
+    "id": "benito-juarez-mx",
+    "name": "Benito Juarez, MX",
+    "latitude": 19.385,
+    "longitude": -99.1631,
+    "timezone": "America/Mexico_City"
+  },
+  "current": {
+    "temperature": 22.4,
+    "windspeed": 10.5,
+    "weathercode": 1,
+    "isDay": true,
+    "observedAt": "2026-12-26T18:00:00.000Z"
+  },
+  "forecast": [
+    { "time": "2026-12-26T18:00:00.000Z", "temperature": 22.4, "weathercode": 1 }
+  ],
+  "fetchedAt": "2026-12-26T18:00:00.000Z"
+}
 ```
 
-## Compile and run the project
+### Endpoints & Transports
+
+- **`GET /health`**: Unthrottled liveness probe returning `{ "status": "ok" }`.
+- **`GET /weather`** (optional validated `?city=<name>`): Returns `WeatherPayload` with `Cache-Control: public, max-age=30, s-maxage=60, stale-while-revalidate=300` (or HTTP `503` if upstream is unavailable and no stale cache exists).
+- **WebSocket (`ws://` / `wss://`)**:
+  - Pushes `{ "type": "weather_update", "data": WeatherPayload }` on connect and every 60s while clients are connected.
+  - Emits `{ "type": "weather_error", "code": "UPSTREAM_UNAVAILABLE", "message": "...", "retryAfterMs": 30000 }` when upstream fails with an empty cache.
+
+## Caching, Security & DDoS Mitigations
+
+- **60s TTL Singleflight Cache & Stale Fallback** (`src/weather/weather.service.ts`): Concurrent HTTP/WS bursts coalesce into a single outbound Open-Meteo request; serves last-known-good cached data (`stale: true`) for up to 15 minutes during upstream outages.
+- **Per-IP Rate Limiting** (`src/security/rate-limit.guard.ts`): HTTP sliding/fixed window (`60 req/min` per IP by default, `429` + `Retry-After`), respecting `trust proxy`.
+- **WebSocket Hardening** (`src/security/secure-ws.adapter.ts`, `src/weather/weather.gateway.ts`): Origin allowlist via `verifyClient`, `4 KiB` `maxPayload`, per-IP concurrent cap (`5`) and global cap (`200`), 30s `ping`/`pong` zombie eviction, and inbound message flood disconnect.
+- **HTTP & Container Hardening** (`src/main.ts`, `Dockerfile`, `cloudbuild.yaml`): Strict CORS (`ALLOWED_ORIGINS`), security headers, `16kb` Express body limits, 5s upstream Axios timeout, non-root `USER node`, and Cloud Run `--max-instances=3 --concurrency=80 --memory=256Mi --timeout=300`.
+
+### Environment Variables
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `PORT` | `3000` (`8080` in Docker) | Listen port |
+| `ALLOWED_ORIGINS` | `localhost` + `https://jafcas.github.io` | Comma-separated CORS & WS allowed origins |
+| `WEATHER_CACHE_TTL_MS` | `60000` | Fresh in-memory weather cache TTL (ms) |
+| `WEATHER_STALE_TTL_MS` | `900000` | Max stale-on-error cache window (ms) |
+| `UPSTREAM_TIMEOUT_MS` | `5000` | Outbound Open-Meteo request timeout (ms) |
+| `RATE_LIMIT_MAX` | `60` | Max HTTP requests per IP per window |
+| `RATE_LIMIT_WINDOW_MS` | `60000` | HTTP rate-limit window (ms) |
+| `WS_MAX_CONNECTIONS_PER_IP` | `5` | Max concurrent WebSockets per client IP |
+| `WS_MAX_CONNECTIONS_TOTAL` | `200` | Max concurrent WebSockets per instance |
+| `WS_MAX_PAYLOAD_BYTES` | `4096` | Max inbound WebSocket frame size (bytes) |
+
+## Scripts
 
 ```bash
-# development
-$ npm run start
-
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
+npm install
+npm run start:dev     # Development watch mode
+npm run build         # Compile NestJS to dist/
+npm run test          # Run Jest unit tests
+npm run test:e2e      # Run Cloud Run e2e checks
+npm run cloudly-run   # Build and deploy to Google Cloud Run (cloudbuild.yaml)
 ```
-
-## Run tests
-
-```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
-```
-
-## Deployment
-
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
-
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
-```
-
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
