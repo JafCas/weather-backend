@@ -12,10 +12,11 @@ export class SecureWsAdapter extends WsAdapter {
     super(appOrHttpServer);
   }
 
-  override create(port: number, options?: Record<string, any>) {
+  override create(port: number, options?: Record<string, unknown>) {
     const maxPayload =
       Number(process.env.WS_MAX_PAYLOAD_BYTES) || DEFAULT_MAX_WS_PAYLOAD_BYTES;
 
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
     return super.create(port, {
       ...options,
       maxPayload,

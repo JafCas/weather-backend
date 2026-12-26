@@ -30,7 +30,8 @@ describe('Weather API (Cloud Run)', () => {
     expect(res.body).toHaveProperty('current.temperature');
     expect(res.body).toHaveProperty('current.windspeed');
     expect(res.body).toHaveProperty('current.weathercode');
-    expect(Array.isArray(res.body.forecast)).toBe(true);
+    const body = res.body as { forecast?: unknown };
+    expect(Array.isArray(body.forecast)).toBe(true);
   });
 
   it('rejects invalid city query parameter', async () => {

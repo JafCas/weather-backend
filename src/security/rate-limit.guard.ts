@@ -15,7 +15,8 @@ interface RateLimitBucket {
 
 @Injectable()
 export class RateLimitGuard implements CanActivate, OnModuleDestroy {
-  private readonly windowMs = Number(process.env.RATE_LIMIT_WINDOW_MS) || 60_000;
+  private readonly windowMs =
+    Number(process.env.RATE_LIMIT_WINDOW_MS) || 60_000;
   private readonly maxRequests = Number(process.env.RATE_LIMIT_MAX) || 60;
   private readonly maxTrackedIps = 10_000;
   private readonly buckets = new Map<string, RateLimitBucket>();
@@ -47,9 +48,9 @@ export class RateLimitGuard implements CanActivate, OnModuleDestroy {
       if (this.buckets.size >= this.maxTrackedIps) {
         this.pruneExpired();
         if (this.buckets.size >= this.maxTrackedIps) {
-          const oldestKey = this.buckets.keys().next().value;
-          if (oldestKey !== undefined) {
-            this.buckets.delete(oldestKey);
+          const oldest = this.buckets.keys().next();
+          if (!oldest.done) {
+            this.buckets.delete(oldest.value);
           }
         }
       }

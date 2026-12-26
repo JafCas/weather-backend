@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { HttpService } from '@nestjs/axios';
+import type { AxiosResponse } from 'axios';
 import { delay, of, throwError } from 'rxjs';
 import { WeatherService } from './weather.service';
 
@@ -49,7 +50,9 @@ describe('WeatherService', () => {
       },
     };
 
-    jest.spyOn(httpService, 'get').mockReturnValue(of(mockResponse as any));
+    jest
+      .spyOn(httpService, 'get')
+      .mockReturnValue(of(mockResponse as unknown as AxiosResponse));
 
     const result = await service.getWeatherData();
     expect(result).not.toBeNull();
@@ -74,7 +77,9 @@ describe('WeatherService', () => {
       },
     };
 
-    jest.spyOn(httpService, 'get').mockReturnValue(of(mockResponse as any));
+    jest
+      .spyOn(httpService, 'get')
+      .mockReturnValue(of(mockResponse as unknown as AxiosResponse));
 
     const result = await service.getWeatherData();
     expect(result).not.toBeNull();
@@ -97,7 +102,9 @@ describe('WeatherService', () => {
 
     const getSpy = jest
       .spyOn(httpService, 'get')
-      .mockReturnValue(of(mockResponse as any).pipe(delay(20)));
+      .mockReturnValue(
+        of(mockResponse as unknown as AxiosResponse).pipe(delay(20)),
+      );
 
     // Simulate 25 concurrent callers arriving on an empty cache
     const results = await Promise.all(
@@ -128,7 +135,7 @@ describe('WeatherService', () => {
 
     const getSpy = jest
       .spyOn(httpService, 'get')
-      .mockReturnValueOnce(of(mockResponse as any))
+      .mockReturnValueOnce(of(mockResponse as unknown as AxiosResponse))
       .mockReturnValueOnce(throwError(() => new Error('Open-Meteo timeout')));
 
     const fresh = await service.getWeatherData();

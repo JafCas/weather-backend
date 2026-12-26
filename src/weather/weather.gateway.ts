@@ -39,10 +39,7 @@ export class WeatherGateway
 
   constructor(private readonly weatherService: WeatherService) {}
 
-  async handleConnection(
-    client: TrackedWebSocket,
-    request?: IncomingMessage,
-  ) {
+  async handleConnection(client: TrackedWebSocket, request?: IncomingMessage) {
     const ip = this.resolveClientIp(request);
     const totalConnections = this.server?.clients?.size ?? 0;
     const ipConnections = this.connectionsByIp.get(ip) ?? 0;
@@ -128,28 +125,8 @@ export class WeatherGateway
 
   private ensureIntervalsRunning() {
     if (!this.broadcastInterval) {
-      this.broadcastInterval = setInterval(async () => {
-        if ((this.server?.clients?.size ?? 0) === 0) {
-          this.stopIntervals();
-          return;
-        }
-
-        const newData = await this.weatherService.getWeatherData();
-        const frame: WeatherWsServerFrame = newData
-          ? { type: 'weather_update', data: newData }
-          : {
-              type: 'weather_error',
-              code: 'UPSTREAM_UNAVAILABLE',
-              message: 'Weather data is temporarily unavailable.',
-              retryAfterMs: 30_000,
-            };
-
-        const payload = JSON.stringify(frame);
-        this.server.clients.forEach((c) => {
-          if (c.readyState === WebSocket.OPEN) {
-            c.send(payload);
-          }
-        });
+      this.broadcastInterval = setInterval(() => {
+        void this.broadcastWeatherUpdate();
       }, BROADCAST_INTERVAL_MS);
     }
 
@@ -168,6 +145,30 @@ export class WeatherGateway
         });
       }, HEARTBEAT_INTERVAL_MS);
     }
+  }
+
+  private async broadcastWeatherUpdate() {
+    if ((this.server?.clients?.size ?? 0) === 0) {
+      this.stopIntervals();
+      return;
+    }
+
+    const newData = await this.weatherService.getWeatherData();
+    const frame: WeatherWsServerFrame = newData
+      ? { type: 'weather_update', data: newData }
+      : {
+          type: 'weather_error',
+          code: 'UPSTREAM_UNAVAILABLE',
+          message: 'Weather data is temporarily unavailable.',
+          retryAfterMs: 30_000,
+        };
+
+    const payload = JSON.stringify(frame);
+    this.server.clients.forEach((c) => {
+      if (c.readyState === WebSocket.OPEN) {
+        c.send(payload);
+      }
+    });
   }
 
   private stopIntervals() {

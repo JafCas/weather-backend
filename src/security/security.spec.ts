@@ -1,4 +1,4 @@
-import { HttpException, HttpStatus } from '@nestjs/common';
+import { ExecutionContext, HttpException, HttpStatus } from '@nestjs/common';
 import { RateLimitGuard } from './rate-limit.guard';
 import { isOriginAllowed } from './origin.util';
 
@@ -21,7 +21,7 @@ describe('Security Controls', () => {
       }
     });
 
-    const createContext = (path: string, ip: string) => {
+    const createContext = (path: string, ip: string): ExecutionContext => {
       const headers: Record<string, string> = {};
       return {
         getType: () => 'http',
@@ -38,17 +38,16 @@ describe('Security Controls', () => {
             },
           }),
         }),
-        headers,
-      };
+      } as unknown as ExecutionContext;
     };
 
     it('blocks requests exceeding per-IP limit with 429', () => {
       const ctx = createContext('/weather', '192.0.2.42');
-      expect(guard.canActivate(ctx as any)).toBe(true);
-      expect(guard.canActivate(ctx as any)).toBe(true);
+      expect(guard.canActivate(ctx)).toBe(true);
+      expect(guard.canActivate(ctx)).toBe(true);
 
       try {
-        guard.canActivate(ctx as any);
+        guard.canActivate(ctx);
         fail('Expected TooManyRequests exception');
       } catch (err) {
         expect(err).toBeInstanceOf(HttpException);
@@ -60,9 +59,9 @@ describe('Security Controls', () => {
 
     it('exempts /health checks from rate limiting', () => {
       const ctx = createContext('/health', '192.0.2.42');
-      expect(guard.canActivate(ctx as any)).toBe(true);
-      expect(guard.canActivate(ctx as any)).toBe(true);
-      expect(guard.canActivate(ctx as any)).toBe(true);
+      expect(guard.canActivate(ctx)).toBe(true);
+      expect(guard.canActivate(ctx)).toBe(true);
+      expect(guard.canActivate(ctx)).toBe(true);
     });
   });
 

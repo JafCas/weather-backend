@@ -79,9 +79,9 @@ describe('AppController', () => {
     await expect(appController.getWeather('')).rejects.toThrow(
       BadRequestException,
     );
-    await expect(appController.getWeather('<script>alert(1)</script>')).rejects.toThrow(
-      BadRequestException,
-    );
+    await expect(
+      appController.getWeather('<script>alert(1)</script>'),
+    ).rejects.toThrow(BadRequestException);
   });
 
   it('should throw 503 when upstream weather data is unavailable', async () => {

@@ -1,6 +1,8 @@
+import type { IncomingMessage } from 'http';
+import type { Server, WebSocket } from 'ws';
 import { WeatherGateway } from './weather.gateway';
 import { WeatherService } from './weather.service';
-import type { WeatherPayload } from './weather.types';
+import type { WeatherPayload, WeatherWsServerFrame } from './weather.types';
 
 const SAMPLE_PAYLOAD: WeatherPayload = {
   location: {
@@ -21,18 +23,26 @@ const SAMPLE_PAYLOAD: WeatherPayload = {
 };
 
 function createMockClient() {
-  const handlers: Record<string, (...args: any[]) => void> = {};
+  const handlers: Record<string, (...args: unknown[]) => void> = {};
   return {
     readyState: 1, // OPEN
-    send: jest.fn(),
-    close: jest.fn(),
-    ping: jest.fn(),
-    terminate: jest.fn(),
-    on: jest.fn((event: string, cb: (...args: any[]) => void) => {
+    send: jest.fn<void, [string]>(),
+    close: jest.fn<void, [number, string]>(),
+    ping: jest.fn<void, []>(),
+    terminate: jest.fn<void, []>(),
+    on: jest.fn((event: string, cb: (...args: unknown[]) => void) => {
       handlers[event] = cb;
     }),
-    emitEvent: (event: string, ...args: any[]) => handlers[event]?.(...args),
+    emitEvent: (event: string, ...args: unknown[]) =>
+      handlers[event]?.(...args),
   };
+}
+
+function createMockRequest(ip?: string): IncomingMessage {
+  return {
+    headers: ip ? { 'x-forwarded-for': ip } : {},
+    socket: { remoteAddress: '127.0.0.1' },
+  } as unknown as IncomingMessage;
 }
 
 describe('WeatherGateway', () => {
@@ -44,7 +54,7 @@ describe('WeatherGateway', () => {
       getWeatherData: jest.fn().mockResolvedValue(SAMPLE_PAYLOAD),
     };
     gateway = new WeatherGateway(weatherService as unknown as WeatherService);
-    gateway.server = { clients: new Set() } as any;
+    gateway.server = { clients: new Set<WebSocket>() } as unknown as Server;
   });
 
   afterEach(() => {
@@ -53,12 +63,10 @@ describe('WeatherGateway', () => {
 
   it('sends initial weather_update frame on connection', async () => {
     const client = createMockClient();
-    gateway.server.clients.add(client as any);
+    const wsClient = client as unknown as WebSocket;
+    gateway.server.clients.add(wsClient);
 
-    await gateway.handleConnection(client as any, {
-      headers: { 'x-forwarded-for': '203.0.113.10' },
-      socket: { remoteAddress: '127.0.0.1' },
-    } as any);
+    await gateway.handleConnection(wsClient, createMockRequest('203.0.113.10'));
 
     expect(client.send).toHaveBeenCalledWith(
       JSON.stringify({ type: 'weather_update', data: SAMPLE_PAYLOAD }),
@@ -66,21 +74,20 @@ describe('WeatherGateway', () => {
   });
 
   it('enforces per-IP concurrent connection limit', async () => {
-    const req = {
-      headers: { 'x-forwarded-for': '198.51.100.7' },
-      socket: { remoteAddress: '127.0.0.1' },
-    } as any;
+    const req = createMockRequest('198.51.100.7');
 
     for (let i = 0; i < 5; i += 1) {
       const c = createMockClient();
-      gateway.server.clients.add(c as any);
-      await gateway.handleConnection(c as any, req);
+      const wsClient = c as unknown as WebSocket;
+      gateway.server.clients.add(wsClient);
+      await gateway.handleConnection(wsClient, req);
       expect(c.close).not.toHaveBeenCalled();
     }
 
     const sixth = createMockClient();
-    gateway.server.clients.add(sixth as any);
-    await gateway.handleConnection(sixth as any, req);
+    const sixthWs = sixth as unknown as WebSocket;
+    gateway.server.clients.add(sixthWs);
+    await gateway.handleConnection(sixthWs, req);
 
     expect(sixth.close).toHaveBeenCalledWith(
       1008,
@@ -92,16 +99,17 @@ describe('WeatherGateway', () => {
   it('sends structured weather_error frame when upstream returns null', async () => {
     weatherService.getWeatherData.mockResolvedValueOnce(null);
     const client = createMockClient();
-    gateway.server.clients.add(client as any);
+    const wsClient = client as unknown as WebSocket;
+    gateway.server.clients.add(wsClient);
 
-    await gateway.handleConnection(client as any, {
-      headers: {},
-      socket: { remoteAddress: '127.0.0.1' },
-    } as any);
+    await gateway.handleConnection(wsClient, createMockRequest());
 
     expect(client.send).toHaveBeenCalledTimes(1);
-    const parsed = JSON.parse(client.send.mock.calls[0][0]);
+    const rawFrame = client.send.mock.calls[0][0];
+    const parsed = JSON.parse(rawFrame) as WeatherWsServerFrame;
     expect(parsed.type).toBe('weather_error');
-    expect(parsed.code).toBe('UPSTREAM_UNAVAILABLE');
+    if (parsed.type === 'weather_error') {
+      expect(parsed.code).toBe('UPSTREAM_UNAVAILABLE');
+    }
   });
 });
