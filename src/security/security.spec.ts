@@ -69,6 +69,7 @@ describe('Security Controls', () => {
     it('allows requests without Origin header and known allowlisted origins', () => {
       expect(isOriginAllowed(undefined)).toBe(true);
       expect(isOriginAllowed('http://localhost:5173')).toBe(true);
+      expect(isOriginAllowed('http://localhost:5174')).toBe(true);
       expect(isOriginAllowed('https://jafcas.github.io')).toBe(true);
     });
 
